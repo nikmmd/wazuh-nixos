@@ -16,6 +16,7 @@
 
   outputs =
     {
+      self,
       nixpkgs,
       flake-utils,
       wazuh-agent-amd64,
@@ -29,6 +30,13 @@
         "x86_64-linux"
         "aarch64-linux"
       ];
+
+      releasePackage = pkgs: pkgs.callPackage ./pkgs/wazuh-agent/release.nix {
+        src = {
+          x86_64-linux = wazuh-agent-amd64;
+          aarch64-linux = wazuh-agent-arm64;
+        }.${pkgs.stdenv.hostPlatform.system};
+      };
 
       wazuhModule =
         {
@@ -70,6 +78,10 @@
 
       nixosModules.wazuh-agent = wazuhModule;
       nixosModules.default = wazuhModule;
+      nixosModules.wazuh-agent-release = { lib, pkgs, ... }: {
+        imports = [ ./nixos/wazuh-agent ];
+        services.wazuh-agent.package = lib.mkDefault (releasePackage pkgs);
+      };
       nixosModules.wazuh-server = wazuhServerModule;
       nixosModules.wazuh-indexer = import ./nixos/wazuh-indexer;
       nixosModules.wazuh-dashboard = import ./nixos/wazuh-dashboard;
@@ -89,11 +101,11 @@
         formatter = pkgs.nixfmt;
         packages.wazuh-agent = pkgs.callPackage ./pkgs/wazuh-agent.nix { };
         packages.default = pkgs.callPackage ./pkgs/wazuh-agent.nix { };
-        packages.wazuh-agent-release = pkgs.callPackage ./pkgs/wazuh-agent/release.nix {
-          src = {
-            x86_64-linux = wazuh-agent-amd64;
-            aarch64-linux = wazuh-agent-arm64;
-          }.${system};
+        packages.wazuh-agent-release = releasePackage pkgs;
+
+        checks.agent-release = import ./nixos/tests/agent/release.nix {
+          inherit pkgs;
+          wazuhModule = self.nixosModules.wazuh-agent-release;
         };
 
         # A bootable QEMU image with the agent enabled:

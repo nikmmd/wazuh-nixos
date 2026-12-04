@@ -11,7 +11,14 @@ let
   stateDir = "/var/ossec";
   enrollmentPasswordCredential = "wazuh-agent-auth-password";
   cfg = config.services.wazuh-agent;
-  pkg = cfg.package;
+  officialRelease = cfg.package.officialRelease or false;
+  pkg = if officialRelease then "${cfg.package}/var/ossec" else toString cfg.package;
+  executableDir = if officialRelease then "${stateDir}/bin" else "${pkg}/bin";
+  inventoryDir = "/run/wazuh-package-inventory";
+  releaseRuntime = optionalAttrs officialRelease {
+    # The stock agent derives its home from /proc/self/exe, not WAZUH_HOME.
+    BindReadOnlyPaths = [ "${pkg}/bin:${stateDir}/bin" ];
+  };
   configuredXml = optionalString (cfg.config != null) cfg.config + cfg.extraConfig;
   storeUnsafeWodles = [
     "aws-s3"
@@ -35,10 +42,9 @@ let
   # no activation-time copy is needed and an upgrade changes the link target.
   immutablePackageDirs = [
     "agentless"
-    "bin"
     "lib"
     "wodles"
-  ];
+  ] ++ optional (!officialRelease) "bin";
 
   # Also owned by the package, but not every build produces them.
   #
@@ -90,6 +96,12 @@ let
       rm -rf ${stateDir}/${dir}
       ln -s ${pkg}/${dir} ${stateDir}/${dir}
     '') immutablePackageDirs}
+    ${optionalString officialRelease ''
+      if [ -L ${stateDir}/bin ]; then
+        rm ${stateDir}/bin
+      fi
+      install -d -m 0755 -o root -g root ${stateDir}/bin
+    ''}
     ${concatMapStringsSep "\n" (dir: ''
       if [ -d ${pkg}/${dir} ]; then
         rm -rf ${stateDir}/${dir}
@@ -621,9 +633,11 @@ let
 
   mkService = d: {
     description = d;
-    after = [ "setup-pre-wazuh.service" ];
+    after = [ "setup-pre-wazuh.service" ]
+      ++ optional (officialRelease && cfg.packageInventory.enable && d == "wazuh-modulesd") "wazuh-nix-inventory.service";
     wants = [ "wazuh-agent-auth.service" ];
-    requires = [ "setup-pre-wazuh.service" ];
+    requires = [ "setup-pre-wazuh.service" ]
+      ++ optional (officialRelease && cfg.packageInventory.enable && d == "wazuh-modulesd") "wazuh-nix-inventory.service";
 
     partOf = [ "wazuh.target" ];
     # Every entry here goes through lib.makeBinPath, which appends /bin, and
@@ -662,6 +676,17 @@ let
         IPAddressDeny = "any";
       }
       // optionalAttrs (d == "wazuh-execd") execdHardening
+      // releaseRuntime
+      // optionalAttrs officialRelease {
+        # Vendor binaries call setgroups even when started as wazuh.
+        CapabilityBoundingSet = [ "CAP_SETGID" ];
+        AmbientCapabilities = [ "CAP_SETGID" ];
+        SystemCallFilter = hardening.SystemCallFilter ++ [ "setgroups" "setgid" "setresgid" ];
+      }
+      // optionalAttrs (officialRelease && cfg.packageInventory.enable && d == "wazuh-modulesd") {
+        BindReadOnlyPaths = releaseRuntime.BindReadOnlyPaths ++ [ "${inventoryDir}:/var/lib/dpkg" ];
+        ProtectHome = true;
+      }
       // {
         # Per unit rather than shared. A response may need a path outside
         # the state directory, and only wazuh-execd runs responses.
@@ -682,18 +707,9 @@ let
         Group = wazuhGroup;
         WorkingDirectory = "${stateDir}/";
 
-        # Straight from the store. These used to run through a setuid wrapper,
-        # which gave every local user a way to execute them as the wazuh user,
-        # the account that owns client.keys. The wrapper bought nothing: systemd
-        # already sets User and Group, and the w_homedir patch makes the daemons
-        # read WAZUH_HOME from the environment instead of resolving
-        # /proc/self/exe, which is the other reason a wrapper was once useful.
-        # agent-auth has always started from the store path this way.
         ExecStart =
-          if d != "wazuh-modulesd" then
-            "${pkg}/bin/${d} -f -c ${stateDir}/etc/ossec.conf"
-          else
-            "${pkg}/bin/${d} -f";
+          "${executableDir}/${d} -f"
+          + optionalString (d != "wazuh-modulesd") " -c ${stateDir}/etc/ossec.conf";
       };
   };
 in
@@ -1370,6 +1386,10 @@ in
   config = mkIf cfg.enable {
     assertions = [
       {
+        assertion = !officialRelease || !cfg.activeResponse.enable;
+        message = "The official Wazuh agent module requires active response to be disabled.";
+      }
+      {
         assertion = all (
           name:
           !(hasInfix ''name="${name}"'' configuredXml)
@@ -1498,6 +1518,10 @@ in
     };
 
     users.groups.${wazuhGroup} = { };
+    users.users.wazuh-inventory = mkIf (officialRelease && cfg.packageInventory.enable) {
+      isSystemUser = true;
+      group = wazuhGroup;
+    };
 
     warnings = optional execdRunsAsRoot ''
       services.wazuh-agent.activeResponse.capability.disable-account.enable
@@ -1525,6 +1549,8 @@ in
       "d ${stateDir} 0750 root ${wazuhGroup} -"
       "d ${stateDir}/tmp 0750 ${wazuhUser} ${wazuhGroup} 1d"
     ]
+    ++ optional (officialRelease && cfg.packageInventory.enable)
+      "d ${inventoryDir} 0750 wazuh-inventory ${wazuhGroup} -"
     # A selected response may need a file outside /var/ossec to exist and to
     # belong to the wazuh user. Only host-deny does today.
     ++ gather "tmpfiles";
@@ -1540,7 +1566,10 @@ in
       timerConfig = {
         OnCalendar = cfg.packageInventory.interval;
         Persistent = true;
-        RandomizedDelaySec = "1h";
+        RandomizedDelaySec = if officialRelease then "5s" else "1h";
+      } // optionalAttrs officialRelease {
+        OnUnitActiveSec = "1min";
+        AccuracySec = "5s";
       };
     };
 
@@ -1645,6 +1674,7 @@ in
             '';
           in
           hardening
+          // releaseRuntime
           // {
             Type = "oneshot";
             User = wazuhUser;
@@ -1654,7 +1684,7 @@ in
             ReadWritePaths = writableStateDirsFor "wazuh-agent-auth";
             NoExecPaths = noExecStateDirsFor "wazuh-agent-auth";
             ExecStart =
-              "${pkg}/bin/agent-auth -m ${host} -p ${toString cfg.registration.port}"
+              "${executableDir}/agent-auth -m ${host} -p ${toString cfg.registration.port}"
               + optionalString (certFlags != "") " ${certFlags}"
               + optionalString (identityFlags != "") " ${identityFlags}";
             ExecCondition = "${skipWhenKeyed}";
@@ -1677,25 +1707,25 @@ in
           "setup-pre-wazuh.service"
           "nix-daemon.socket"
         ];
-        requires = [ "setup-pre-wazuh.service" ];
+        requires = optional (!officialRelease) "setup-pre-wazuh.service";
         before = [ "wazuh-modulesd.service" ];
         wantedBy = [ "wazuh.target" ];
         environment = {
           # A query writes nothing, but nix resolves these at start, and the
           # home of the wazuh user is read-only inside the sandbox.
-          XDG_CACHE_HOME = "${stateDir}/tmp";
-          XDG_STATE_HOME = "${stateDir}/tmp";
+          XDG_CACHE_HOME = if officialRelease then inventoryDir else "${stateDir}/tmp";
+          XDG_STATE_HOME = if officialRelease then inventoryDir else "${stateDir}/tmp";
         };
         serviceConfig = hardening // {
           Type = "oneshot";
-          User = wazuhUser;
+          User = if officialRelease then "wazuh-inventory" else wazuhUser;
           Group = wazuhGroup;
-          WorkingDirectory = "${stateDir}/";
+          WorkingDirectory = if officialRelease then inventoryDir else "${stateDir}/";
           # The daemon socket is AF_UNIX, which PrivateNetwork keeps. Any
           # request for an address fails loudly rather than reaching out.
           PrivateNetwork = true;
-          ReadWritePaths = writableStateDirsFor "wazuh-nix-inventory";
-          NoExecPaths = noExecStateDirsFor "wazuh-nix-inventory";
+          ReadWritePaths = if officialRelease then [ inventoryDir ] else writableStateDirsFor "wazuh-nix-inventory";
+          NoExecPaths = if officialRelease then [ inventoryDir ] else noExecStateDirsFor "wazuh-nix-inventory";
           ExecStart =
             let
               # pname -> { vendor, product }, from nixpkgs metadata and the
@@ -1723,8 +1753,19 @@ in
                 runtimeInputs = [
                   config.nix.package
                   pkgs.coreutils
-                ];
-                text = ''
+                ] ++ optional officialRelease pkgs.python3;
+                text = if officialRelease then ''
+                  mkdir -p ${inventoryDir}/info
+                  generation=$(readlink -f /run/current-system)
+                  tmp=$(mktemp ${inventoryDir}/.status.XXXXXX)
+                  trap 'rm -f "$tmp"' EXIT
+                  nix-store --query --requisites "$generation" |
+                    python3 ${./dpkg-inventory.py} ${cpeMapFile} ${
+                      { x86_64-linux = "amd64"; aarch64-linux = "arm64"; }.${pkgs.stdenv.hostPlatform.system}
+                    } > "$tmp"
+                  chmod 0640 "$tmp"
+                  mv -fT "$tmp" ${inventoryDir}/status
+                '' else ''
                   dir=${stateDir}/queue/syscollector
                   install -d -m 0750 "$dir"
 

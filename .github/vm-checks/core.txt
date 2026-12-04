@@ -1,4 +1,5 @@
 agent
+agent-release
 server
 server-config
 server-reference
