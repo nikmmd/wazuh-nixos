@@ -5,6 +5,7 @@ pkgs.testers.runNixOSTest {
     imports = [ wazuhModule ];
     virtualisation.memorySize = 1024;
     environment.systemPackages = [ pkgs.sqlite pkgs.openssl ];
+    environment.etc."wazuh-alternate-closure".source = pkgs.writeText "wazuh-alternate-closure" "";
     systemd.tmpfiles.rules = [
       "d /var/ossec/etc 1770 root wazuh -"
       "f /var/ossec/etc/client.keys 0640 wazuh wazuh - 001 agent any ${builtins.hashString "sha256" "isolated VM key"}"
@@ -20,21 +21,43 @@ pkgs.testers.runNixOSTest {
           <rootcheck><disabled>yes</disabled></rootcheck>
           <syscheck><disabled>no</disabled><directories>/etc</directories></syscheck>
           <localfile><location>journald</location><log_format>journald</log_format></localfile>
-          <wodle name="syscollector"><scan_on_start>yes</scan_on_start><packages>yes</packages></wodle>
+          <wodle name="syscollector"><interval>2s</interval><scan_on_start>yes</scan_on_start><packages>yes</packages></wodle>
         </ossec_config>
       '';
     };
   };
   testScript = ''
+    import shlex
+
     agent.wait_for_unit("wazuh-modulesd.service")
     agent.wait_for_unit("wazuh-logcollector.service")
     agent.wait_for_unit("wazuh-syscheckd.service")
     agent.wait_for_unit("wazuh-agentd.service")
-    agent.wait_until_succeeds(
-        "sqlite3 /var/ossec/queue/syscollector/db/local.db "
-        "\"select count(*) from dbsync_packages where name='openssl' and vendor='openssl' and source='nixpkgs'\" | grep -E '^[1-9][0-9]*$'",
-        timeout=45,
-    )
+    def openssl_rows():
+        return (
+            "sqlite3 -readonly /var/ossec/queue/syscollector/db/local.db "
+            "\"select count(*) from dbsync_packages where name='openssl' and vendor='openssl' and source='nixpkgs'\""
+        )
+
+    agent.wait_until_succeeds(openssl_rows() + " | grep -E '^[1-9][0-9]*$'", timeout=45)
     agent.succeed("test ! -f /var/lib/dpkg/status")
+
+    # Change the active root without deleting the original closure from the
+    # store. This exercises reconciliation, not NixOS switch itself.
+    original = agent.succeed("readlink -f /run/current-system").strip()
+    alternate = agent.succeed("readlink -f /etc/wazuh-alternate-closure").strip()
+    agent.succeed(
+        f"export PATH={original}/sw/bin:$PATH; "
+        f"trap 'ln -sfnT {original} /run/current-system' EXIT; "
+        f"ln -sfnT {alternate} /run/current-system && "
+        "systemctl start wazuh-nix-inventory.service && "
+        "test ! -s /run/wazuh-package-inventory/status && "
+        "systemctl restart wazuh-modulesd.service && "
+        f"test -d {original} && "
+        f"timeout 30 bash -c {shlex.quote('until ' + openssl_rows() + ' | grep -qx 0; do sleep 1; done')}"
+    )
+    agent.succeed("systemctl start wazuh-nix-inventory.service")
+    agent.succeed("systemctl restart wazuh-modulesd.service")
+    agent.wait_until_succeeds(openssl_rows() + " | grep -E '^[1-9][0-9]*$'", timeout=30)
   '';
 }
