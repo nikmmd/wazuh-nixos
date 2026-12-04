@@ -232,6 +232,50 @@ let
     </ossec_config>
   '';
 in
+if cfg.package.officialRelease or false then
+  # The Debian package ships a Debian policy, not the generic source template.
+  pkgs.writeText "ossec.conf" ''
+    <ossec_config>
+      <client>
+        <server>
+          ${serverAddressAndPort}
+          <protocol>tcp</protocol>
+        ${serverCloseAndEnrollment}
+        <config-profile>nixos</config-profile>
+      </client>
+      ${clientBufferReplacement}
+      ${activeResponseReplacement}
+      <agent-upgrade>
+        <enabled>no</enabled>
+      </agent-upgrade>
+      <rootcheck>
+        <disabled>no</disabled>
+        <rootkit_files>etc/shared/rootkit_files.txt</rootkit_files>
+        <rootkit_trojans>etc/shared/rootkit_trojans.txt</rootkit_trojans>
+      </rootcheck>
+      <syscheck>
+        <disabled>no</disabled>
+        ${directoriesLine}
+        ${ignoreLines}
+        <nodiff type="sregex">^/etc/ssl/private/|^/etc/pki/tls/private/</nodiff>
+        <nodiff>/etc/shadow</nodiff>
+        <nodiff>/etc/shadow-</nodiff>
+        <nodiff>/etc/gshadow</nodiff>
+        <nodiff>/etc/gshadow-</nodiff>
+      </syscheck>
+      <wodle name="syscollector">
+        <disabled>no</disabled>
+        <scan_on_start>yes</scan_on_start>
+        <packages>yes</packages>
+      </wodle>
+      ${journaldReader}
+    </ossec_config>
+    ${scaSection}
+    ${labelsSection}
+    ${loggingSection}
+    ${cfg.extraConfig}
+  ''
+else
 pkgs.runCommand "ossec.conf"
   {
     inherit (cfg) extraConfig;

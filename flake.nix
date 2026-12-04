@@ -16,7 +16,6 @@
 
   outputs =
     {
-      self,
       nixpkgs,
       flake-utils,
       wazuh-agent-amd64,
@@ -31,14 +30,15 @@
         "aarch64-linux"
       ];
 
-      releasePackage = pkgs: pkgs.callPackage ./pkgs/wazuh-agent/release.nix {
+      officialAgent = pkgs: pkgs.callPackage ./pkgs/wazuh-agent/release.nix {
         src = {
           x86_64-linux = wazuh-agent-amd64;
           aarch64-linux = wazuh-agent-arm64;
         }.${pkgs.stdenv.hostPlatform.system};
       };
 
-      wazuhModule =
+      agentModule =
+        packageFor:
         {
           lib,
           pkgs,
@@ -46,13 +46,10 @@
         }:
         {
           imports = [ ./nixos/wazuh-agent ];
-
-          # Supply the package here so that the module works on its own. Without
-          # this line the consumer must also apply overlays.default, or evaluation
-          # fails with "attribute 'wazuh-agent' missing". mkDefault keeps
-          # services.wazuh-agent.package overridable.
-          services.wazuh-agent.package = lib.mkDefault (pkgs.callPackage ./pkgs/wazuh-agent.nix { });
+          services.wazuh-agent.package = lib.mkDefault (packageFor pkgs);
         };
+      wazuhModule = agentModule officialAgent;
+      sourceAgentModule = agentModule (pkgs: pkgs.callPackage ./pkgs/wazuh-agent.nix { });
       # The server module, with its package supplied the same way.
       wazuhServerModule =
         {
@@ -72,16 +69,8 @@
       ];
     in
     {
-      overlays.default = final: _prev: {
-        wazuh-agent = final.callPackage ./pkgs/wazuh-agent.nix { };
-      };
-
       nixosModules.wazuh-agent = wazuhModule;
       nixosModules.default = wazuhModule;
-      nixosModules.wazuh-agent-release = { lib, pkgs, ... }: {
-        imports = [ ./nixos/wazuh-agent ];
-        services.wazuh-agent.package = lib.mkDefault (releasePackage pkgs);
-      };
       nixosModules.wazuh-server = wazuhServerModule;
       nixosModules.wazuh-indexer = import ./nixos/wazuh-indexer;
       nixosModules.wazuh-dashboard = import ./nixos/wazuh-dashboard;
@@ -96,16 +85,15 @@
       system:
       let
         pkgs = nixpkgs.legacyPackages.${system};
+        agentPackage = officialAgent pkgs;
       in
       {
         formatter = pkgs.nixfmt;
-        packages.wazuh-agent = pkgs.callPackage ./pkgs/wazuh-agent.nix { };
-        packages.default = pkgs.callPackage ./pkgs/wazuh-agent.nix { };
-        packages.wazuh-agent-release = releasePackage pkgs;
+        packages.wazuh-agent = agentPackage;
+        packages.default = agentPackage;
 
-        checks.agent-release = import ./nixos/tests/agent/release.nix {
-          inherit pkgs;
-          wazuhModule = self.nixosModules.wazuh-agent-release;
+        checks.agent = import ./nixos/tests/agent/release.nix {
+          inherit pkgs wazuhModule;
         };
 
         # A bootable QEMU image with the agent enabled:
@@ -116,10 +104,10 @@
             modules = vmModules;
           }).config.system.build.vm;
 
-        # A headless test of the module. It asserts activation and the
-        # generated ossec.conf. It needs no manager, so it stays fast.
-        checks.agent = import ./nixos/tests/agent/agent.nix {
-          inherit pkgs wazuhModule;
+        # Exercises the downstream source patches, not the public agent build.
+        checks.agent-source = import ./nixos/tests/agent/agent.nix {
+          inherit pkgs;
+          wazuhModule = sourceAgentModule;
         };
 
         # Fast component checks do not import release package derivations.
@@ -165,7 +153,8 @@
         # shims it needs and takes the suite list and extra pytest flags as
         # arguments.
         checks.integration = import ./nixos/tests/agent/integration.nix {
-          inherit pkgs wazuhModule;
+          inherit pkgs;
+          wazuhModule = sourceAgentModule;
         };
 
         packages.wazuh-server = pkgs.callPackage ./pkgs/wazuh-server { };

@@ -3,6 +3,9 @@
 The agent collects logs, file changes, the package inventory and scan results
 on a host, and sends them to a Wazuh manager. This module runs the agent
 daemons under systemd and generates `ossec.conf` from its options.
+The module supplies the official Wazuh agent binary pinned by this flake.
+It does not require an overlay or replace `pkgs.wazuh-agent`.
+Active response is not supported with the official binary; leave it disabled.
 
 The module cannot share a host with `services.wazuh-server`. Both modules own
 `/var/ossec` and the `wazuh` account. The manager monitors its own host.
@@ -187,10 +190,8 @@ Keep the `<system_audit>` entries. The manager pushes those policy files into
 `etc/shared`, and rootcheck reads them. The warning names a replacement, not a
 fault.
 
-Policies come from the package at `ruleset/sca`. Upstream installs the set
-that matches the distribution and falls back to
-`sca_distro_independent_linux.yml`, which is what NixOS gets. The module links
-that package directory into `/var/ossec`.
+Policies come from the upstream binary package at `ruleset/sca`. A
+distribution-specific policy can skip a NixOS host if its checks do not apply.
 
 ### The agent event buffer
 
@@ -268,28 +269,15 @@ the runtime closure of the activated system:
 nix-store --query --requisites /run/current-system
 ```
 
-It writes the list to `/var/ossec/queue/syscollector/nix-closure`. Patch 06
-in `pkgs/patches` teaches syscollector to read that file. Each store path
-becomes one package row, named by the nixpkgs rule `pname-version`, with
-format `nix`. The manager has no `nix` format, so it falls back to a
-generic version parser and the NVD feed, which matches on package name.
-Python packages from nixpkgs are reported with format `pypi` instead, which
-routes them to the PyPI feed.
+It renders a dpkg-compatible inventory mounted read-only inside
+`wazuh-modulesd`. Stock Syscollector reads that inventory without creating
+a host dpkg database. It reports mapped packages from the running closure,
+not historical generations.
 
 #### The CPE map
 
-Every NVD entry names a vendor, and the manager rejects a candidate when
-the package carries no vendor or a different one. A store path carries
-none. Without a vendor, a `nix` row matches nothing from the NVD and only
-the `pypi` rows produce findings.
-
-So the unit also writes `/var/ossec/queue/syscollector/nix-cpe-map`, a
-JSON object from pname to CPE vendor and product, and the collector
-attaches those to each row:
-
-```json
-{"glibc":{"product":"glibc","vendor":"gnu"},"linux":{"product":"linux_kernel","vendor":"linux"}}
-```
+A Nix store path does not carry a vulnerability-feed identity. The CPE map
+provides a vendor and product name for each package we report.
 
 `nixos/wazuh-agent/cpe-map.nix` builds the map at evaluation time. The
 data comes from nixpkgs: since February 2026 a package can declare
@@ -321,11 +309,8 @@ Add it to `packageInventory.cpe.packages` so its metadata is read:
 services.wazuh-agent.packageInventory.cpe.packages = [ config.services.nginx.package ];
 ```
 
-A package absent from the map keeps a blank vendor and matches nothing from
-the NVD. That is the behavior before the map existed, so an incomplete map
-adds findings without adding false positives.
-
-The unit runs as the `wazuh` user with no network. The query is a
+Packages absent from the map are not sent. The inventory unit runs as the
+unprivileged `wazuh-inventory` user without network access. The query is a
 conversation with the Nix daemon over its Unix socket, and the daemon
 answers from the local store database. It runs once before
 `wazuh-modulesd` starts, again after every generation that `nixos-rebuild
@@ -341,9 +326,8 @@ sudo sqlite3 /var/ossec/queue/syscollector/db/local.db \
   "select name, version, format, vendor from dbsync_packages where source = 'nixpkgs' limit 20"
 ```
 
-A row with a blank vendor and format `nix` cannot match the NVD. Add the
-package to the map through `packageInventory.cpe.overrides`, or to the
-nixpkgs package as `meta.identifiers.cpeParts`.
+If a package is absent, add its identity through
+`packageInventory.cpe.overrides` or nixpkgs `meta.identifiers.cpeParts`.
 
 To check the result on the manager, raise `wazuh_modules.debug` to 2 in
 `local_internal_options.conf` and read `ossec.log` for the agent's scan
@@ -352,9 +336,7 @@ rejected.
 
 Four limits remain:
 
-- A package that no layer of the CPE map names has no vendor and matches
-  nothing from the NVD. `examples/show-cpe-map.sh` lists those under
-  `unresolved`.
+- A package that no layer of the CPE map names is not sent.
 - The manager compares the vendor literally. A product that the NVD has
   filed under two vendors over time, as `haxx:curl` and `curl:curl`,
   matches only the one the map names.
@@ -540,10 +522,10 @@ enrollment, because the agent keeps its key in `/var/ossec`.
 nix build .#checks.x86_64-linux.agent
 ```
 
-The test boots a VM, then confirms that activation succeeds, that the generated
-`ossec.conf` is correct, that logcollector reads the journal, and that every
-command reader resolves on the daemon PATH. It needs no manager, so it stays
-fast.
+This VM tests active-generation inventory and legacy journal migration
+without enrolling. `checks.server-enrollment` exercises the official agent
+against a real manager. `checks.agent-source` covers the downstream source
+patches separately.
 
 ## Run the enrollment test
 

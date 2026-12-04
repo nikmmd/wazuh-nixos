@@ -194,8 +194,7 @@ pkgs.testers.runNixOSTest {
         for unit, line, seconds in [
             # netlink, which RestrictAddressFamilies would cut
             ("wazuh-modulesd", "syscollector: INFO: Evaluation finished", 300),
-            # popen and ps, and every process rule in the policy
-            ("wazuh-modulesd", "sca: INFO: Evaluation finished", 600),
+            ("wazuh-modulesd", "sca: INFO: Security Configuration Assessment scan finished", 600),
             # /proc walking and the PID comparison in check_rc_pids.c
             ("wazuh-syscheckd", "rootcheck: INFO: Ending rootcheck scan", 600),
             # the file integrity scan itself

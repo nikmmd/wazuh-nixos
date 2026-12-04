@@ -48,7 +48,7 @@ Other documents:
 | `nixosModules.wazuh-server` | The `services.wazuh-server` module. |
 | `nixosModules.wazuh-indexer` | The `services.wazuh-indexer` module. |
 | `nixosModules.wazuh-dashboard` | The `services.wazuh-dashboard` module. |
-| `packages.wazuh-agent` | The agent build. `wazuh-control` is the main program. `packages.default` is the same package. |
+| `packages.wazuh-agent` | The official upstream agent binary, repackaged for NixOS. `packages.default` is the same package. |
 | `packages.wazuh-server` | The server build: manager daemons, API and bundled CPython. |
 | `packages.wazuh-indexer` | The indexer, from the upstream release package. |
 | `packages.wazuh-dashboard` | The dashboard, from the upstream release package. |
@@ -56,12 +56,11 @@ Other documents:
 | `packages.wazuh-testing` | The upstream integration test framework, for `checks.integration`. |
 | `packages.vm` | A QEMU VM with the agent enabled. |
 | `nixosConfigurations.wazuh-agent-vm` | The same VM, for `nixos-rebuild build-vm`. |
-| `overlays.default` | Adds `wazuh-agent` to a package set. |
 | `checks.*` | The checks in [Run the checks](#run-the-checks). |
 | `devShells.default` | A shell for work on this repository. |
 | `formatter` | `nixfmt`. |
 
-Each module supplies its own package. The overlay is optional.
+Each module supplies its own package. Importing it does not replace packages in nixpkgs.
 
 ## Add the flake to a host
 
@@ -128,7 +127,8 @@ nix build .#checks.x86_64-linux.<name>
 | `component-rendering` | none | The dashboard credential rendering and the TLS patch boundaries. |
 | `server-package` | none | The server binaries, the Python framework and API imports, and the ELF links. |
 | `server-config-eval` | none | The server configuration renderer and its assertions. |
-| `agent` | 4 | Agent activation, the generated `ossec.conf`, journal collection, the daemon PATH and the active-response grants. |
+| `agent` | 1 | Active-generation inventory and migration of legacy local state for the official agent. |
+| `agent-source` | 4 | Configuration, daemon sandboxing and the downstream source patches. |
 | `enrollment` | 2 | The agent enrolls with the Wazuh manager container image and delivers an event. |
 | `integration` | 1 | The upstream agent integration suites run against the built binaries. Takes several hours. |
 | `server` | 2 | The server daemons, chroots, ports, ruleset, API users, the API guard and API authentication. |
@@ -196,9 +196,9 @@ nix build .#wazuh-indexer
 nix build .#wazuh-dashboard
 ```
 
-The agent and server builds fetch dependency tarballs from
-`packages.wazuh.com`, and the indexer and dashboard come from release packages
-on the same server. The build host must reach that server.
+The agent, indexer and dashboard use upstream release packages from
+`packages.wazuh.com`. The server build fetches its source dependencies from
+the same server.
 
 ## CI builds and cache policy
 

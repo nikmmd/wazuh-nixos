@@ -9,7 +9,7 @@
   src,
 }:
 stdenvNoCC.mkDerivation (finalAttrs: {
-  pname = "wazuh-agent-release";
+  pname = "wazuh-agent";
   version = "4.14.10";
   inherit src;
 
@@ -35,7 +35,6 @@ stdenvNoCC.mkDerivation (finalAttrs: {
     dpkg-deb --extract "$src" unpacked
     mkdir -p "$out/var"
     cp -a unpacked/var/ossec "$out/var/"
-    install -Dm444 "$out/var/ossec/etc/ossec.conf" "$out/share/wazuh-agent/ossec-agent.conf"
     test -x "$out/var/ossec/bin/wazuh-agentd"
     test -x "$out/var/ossec/bin/wazuh-modulesd"
     test -f "$out/var/ossec/lib/libwazuhext.so"

@@ -1583,7 +1583,7 @@ in
     # generation as a link in /nix/var/nix/profiles, and a new entry in a
     # watched directory is a PathChanged event on it. A watch on the
     # /run/current-system link itself does not fire when the link is
-    # replaced, which checks.agent found. nixos-rebuild test registers no
+    # replaced, which checks.agent-source found. nixos-rebuild test registers no
     # generation, so the timer above covers it.
     systemd.paths.wazuh-nix-inventory = mkIf cfg.packageInventory.enable {
       description = "Watch the system generations for the Wazuh package list";
