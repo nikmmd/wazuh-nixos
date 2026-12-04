@@ -68,6 +68,7 @@ let
   # etc/shared is created empty and filled by the manager.
   hostOwnedEtc = [
     "authd.pass"
+    "audit_rules_wazuh.rules"
     "client.keys"
     "local_internal_options.conf"
     "ossec.conf"
@@ -75,12 +76,16 @@ let
   ];
 
   preStart = ''
-    # The fixed layout belongs to root. Package trees point straight into the
-    # store instead of being mutable copies owned by the daemon account.
-    if [ -L ${stateDir} ]; then
-      rm ${stateDir}
+    # /var is root-controlled. Never take over an agent-controlled state root.
+    if [ -L ${stateDir} ] || {
+      [ -e ${stateDir} ] && { [ ! -d ${stateDir} ] || [ "$(stat -c '%u:%a' ${stateDir})" != '0:750' ]; };
+    }; then
+      echo "Refusing unsafe Wazuh state root: ${stateDir}" >&2
+      exit 1
     fi
     install -d -m 0750 -o root -g ${wazuhGroup} ${stateDir}
+    stage=$(mktemp -d ${stateDir}/.setup.XXXXXX)
+    trap 'rm -rf -- "$stage"' EXIT
     ${concatMapStringsSep "\n" (dir: ''
       rm -rf ${stateDir}/${dir}
       ln -s ${pkg}/${dir} ${stateDir}/${dir}
@@ -97,10 +102,18 @@ let
     ${concatMapStringsSep "\n" (
       dir:
       ''
-        if [ -L ${stateDir}/${dir} ]; then
-          rm ${stateDir}/${dir}
+        if [ -L ${stateDir}/${dir} ] || { [ -e ${stateDir}/${dir} ] && [ ! -d ${stateDir}/${dir} ]; }; then
+          echo "Refusing unsafe Wazuh state directory: ${stateDir}/${dir}" >&2
+          exit 1
         fi
-        [ -d ${stateDir}/${dir} ] || cp -R --no-preserve=ownership,mode ${pkg}/${dir} ${stateDir}/${dir}
+        if [ ! -d ${stateDir}/${dir} ]; then
+          # Only normalize a private, newly copied tree, never live state.
+          cp -R --no-preserve=ownership,mode ${pkg}/${dir} "$stage/${dir}"
+          chown -hR ${wazuhUser}:${wazuhGroup} "$stage/${dir}"
+          find "$stage/${dir}" -type d -exec chmod 0750 {} +
+          find "$stage/${dir}" -type f -exec chmod 0640 {} +
+          mv -T "$stage/${dir}" ${stateDir}/${dir}
+        fi
       ''
     ) stateDirs}
 
@@ -112,6 +125,9 @@ let
       rm ${stateDir}/active-response
     fi
     install -d -m 0750 -o root -g ${wazuhGroup} ${stateDir}/active-response
+    if [ -L ${stateDir}/active-response/bin ]; then
+      rm ${stateDir}/active-response/bin
+    fi
     install -d -m 1770 -o root -g ${wazuhGroup} ${stateDir}/active-response/bin
     # Keep the directory inode, because it is a writable mount point in a
     # running execd namespace, but keep no entry inside it. In particular, an
@@ -134,25 +150,13 @@ let
       rm ${stateDir}/etc
     fi
     install -d -m 1770 -o root -g ${wazuhGroup} ${stateDir}/etc
-    if [ -L ${stateDir}/etc/shared ]; then
-      rm ${stateDir}/etc/shared
+    # syscheckd may write this inode, but the daemon cannot replace its entry
+    # in the sticky directory. Preserve it on refresh once it is protected.
+    audit_rules=${stateDir}/etc/audit_rules_wazuh.rules
+    if [ -L "$audit_rules" ] || [ ! -f "$audit_rules" ] || [ "$(stat -c '%u:%G:%a:%h' "$audit_rules")" != '0:${wazuhGroup}:660:1' ]; then
+      install -o root -g ${wazuhGroup} -m 0660 /dev/null "$stage/audit-rules"
+      mv -fT "$stage/audit-rules" "$audit_rules"
     fi
-    install -d -m 0750 -o ${wazuhUser} -g ${wazuhGroup} ${stateDir}/etc/shared
-    touch ${stateDir}/etc/audit_rules_wazuh.rules
-    chown ${wazuhUser}:${wazuhGroup} ${stateDir}/etc/audit_rules_wazuh.rules
-    chmod 0640 ${stateDir}/etc/audit_rules_wazuh.rules
-    for name in client.keys local_internal_options.conf; do
-      if [ -L ${stateDir}/etc/"$name" ]; then
-        rm ${stateDir}/etc/"$name"
-      fi
-      if [ ! -e ${stateDir}/etc/"$name" ] && [ -e ${pkg}/etc/"$name" ]; then
-        cp -R --no-preserve=ownership,mode ${pkg}/etc/"$name" ${stateDir}/etc/"$name"
-      fi
-      if [ -e ${stateDir}/etc/"$name" ]; then
-        chown ${wazuhUser}:${wazuhGroup} ${stateDir}/etc/"$name"
-        chmod 0640 ${stateDir}/etc/"$name"
-      fi
-    done
 
     # Refresh the package's own files in etc. Without this a version bump keeps
     # the previous internal_options.conf, and wazuh-modulesd exits 1 with
@@ -164,40 +168,44 @@ let
       case "$(basename "$entry")" in
         ${concatStringsSep " | " hostOwnedEtc}) ;;
         *)
-          name="$(basename "$entry")"
-          rm -rf ${stateDir}/etc/"$name"
-          ln -s "$entry" ${stateDir}/etc/"$name"
+          ln -sfnT "$entry" ${stateDir}/etc/"$(basename "$entry")"
           ;;
       esac
     done
 
-    # norm_config.json ships with the package but lives under queue, which is
-    # otherwise state. inst-functions.sh reinstalls it on every upgrade too.
-    if [ -f ${pkg}/queue/syscollector/norm_config.json ]; then
-      install -d -m 0750 -o ${wazuhUser} -g ${wazuhGroup} ${stateDir}/queue/syscollector
-      rm -f ${stateDir}/queue/syscollector/norm_config.json
-      ln -s ${pkg}/queue/syscollector/norm_config.json \
-        ${stateDir}/queue/syscollector/norm_config.json
-    fi
-
-    chown -R ${wazuhUser}:${wazuhGroup} ${concatStringsSep " " (map (dir: "${stateDir}/${dir}") stateDirs)}
-    find ${concatStringsSep " " (map (dir: "${stateDir}/${dir}") stateDirs)} -type d -exec chmod 750 {} +
-    find ${concatStringsSep " " (map (dir: "${stateDir}/${dir}") stateDirs)} -type f -exec chmod 640 {} +
-
-    rm -f ${stateDir}/etc/ossec.conf
-    ln -s ${generatedConfig} ${stateDir}/etc/ossec.conf
+    ln -sfnT ${generatedConfig} ${stateDir}/etc/ossec.conf
 
     ${optionalString (cfg.agentAuthPasswordFile != null) ''
-      # PID 1 reads the configured source before this service changes to the
-      # wazuh user. This supports the 0400 root-owned files that secret
-      # managers create without weakening the source file's ownership or mode.
-      if [ -L ${stateDir}/etc/authd.pass ]; then
-        rm ${stateDir}/etc/authd.pass
-      fi
-      install -o ${wazuhUser} -g ${wazuhGroup} -m 0640 \
-        "$CREDENTIALS_DIRECTORY/${enrollmentPasswordCredential}" \
-        ${stateDir}/etc/authd.pass
+      # PID 1 resolves the source. Publish a fresh inode rather than opening
+      # the old destination, which may be from a daemon-owned installation.
+      install -o root -g ${wazuhGroup} -m 0640 \
+        "$CREDENTIALS_DIRECTORY/${enrollmentPasswordCredential}" "$stage/authd.pass"
+      mv -fT "$stage/authd.pass" ${stateDir}/etc/authd.pass
     ''}
+  '';
+
+  # PID 1 runs this as wazuh, without the layout unit's credentials.
+  mutableSetup = ''
+    if [ -L ${stateDir}/etc/shared ]; then
+      echo "Refusing unsafe Wazuh shared configuration directory" >&2
+      exit 1
+    fi
+    mkdir -p ${stateDir}/etc/shared
+    for name in client.keys local_internal_options.conf; do
+      path=${stateDir}/etc/"$name"
+      if [ -L "$path" ] || { [ -e "$path" ] && [ ! -f "$path" ]; }; then
+        echo "Refusing unsafe Wazuh state file: $path" >&2
+        exit 1
+      fi
+      if [ ! -e "$path" ] && [ -f ${pkg}/etc/"$name" ]; then
+        (set -o noclobber; cat ${pkg}/etc/"$name" > "$path")
+      fi
+    done
+    if [ -f ${pkg}/queue/syscollector/norm_config.json ]; then
+      mkdir -p ${stateDir}/queue/syscollector
+      ln -sfnT ${pkg}/queue/syscollector/norm_config.json \
+        ${stateDir}/queue/syscollector/norm_config.json
+    fi
   '';
 
   # wazuh-execd is conditional. With active response disabled it reads the
@@ -613,7 +621,9 @@ let
 
   mkService = d: {
     description = d;
+    after = [ "setup-pre-wazuh.service" ];
     wants = [ "wazuh-agent-auth.service" ];
+    requires = [ "setup-pre-wazuh.service" ];
 
     partOf = [ "wazuh.target" ];
     # Every entry here goes through lib.makeBinPath, which appends /bin, and
@@ -1554,10 +1564,8 @@ in
           "network.target"
           "network-online.target"
         ];
-        wants = [
-          "setup-pre-wazuh.service"
-          "network-online.target"
-        ];
+        requires = [ "setup-pre-wazuh.service" ];
+        wants = [ "network-online.target" ];
         before = map (d: "${d}.service") daemons;
         environment = {
           WAZUH_HOME = stateDir;
@@ -1669,7 +1677,7 @@ in
           "setup-pre-wazuh.service"
           "nix-daemon.socket"
         ];
-        wants = [ "setup-pre-wazuh.service" ];
+        requires = [ "setup-pre-wazuh.service" ];
         before = [ "wazuh-modulesd.service" ];
         wantedBy = [ "wazuh.target" ];
         environment = {
@@ -1739,7 +1747,9 @@ in
       };
 
       setup-pre-wazuh = {
-        description = "Set up the Wazuh agent directory structure";
+        description = "Initialize writable Wazuh state";
+        requires = [ "wazuh-layout.service" ];
+        after = [ "wazuh-layout.service" ];
 
         # Pulled in by the target directly, not only by wazuh-agent-auth.
         # Once the agent is enrolled, wazuh-agent-auth is skipped by its
@@ -1752,12 +1762,25 @@ in
         before = [ "wazuh-agent-auth.service" ] ++ map (d: "${d}.service") daemons;
         serviceConfig = hardening // {
           Type = "oneshot";
+          User = wazuhUser;
+          Group = wazuhGroup;
+          PrivateNetwork = true;
+          ReadWritePaths = map (dir: "${stateDir}/${dir}") [ "etc" "queue" ];
+          NoExecPaths = map (dir: "${stateDir}/${dir}") [ "etc" "queue" ];
+          ExecStart = "${pkgs.writeShellApplication {
+            name = "wazuh-mutable-setup";
+            runtimeInputs = [ pkgs.coreutils ];
+            text = mutableSetup;
+          }}/bin/wazuh-mutable-setup";
+        };
+      };
+
+      wazuh-layout = {
+        description = "Publish the root-owned Wazuh agent layout";
+        serviceConfig = hardening // {
+          Type = "oneshot";
           User = "root";
           Group = "root";
-          # Root owns the fixed layout, migrates a tree previously owned by
-          # wazuh, and hands mutable state back. These cover traversal,
-          # ownership and mode changes; no process or network capability is
-          # needed.
           CapabilityBoundingSet = [
             "CAP_CHOWN"
             "CAP_DAC_OVERRIDE"

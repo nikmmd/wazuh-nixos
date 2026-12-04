@@ -35,8 +35,8 @@ pkgs.testers.runNixOSTest {
       };
 
       # Match the default ownership and mode used by sops-nix and agenix.
-      # setup-pre-wazuh runs as wazuh, so opening this path directly must fail;
-      # PID 1 has to provide it through LoadCredential instead.
+      # Keep the enrollment source root-only; the agent reads the copy
+      # installed by setup from PID 1's credential directory.
       systemd.tmpfiles.rules = [
         "f /run/secrets/wazuh-authd-pass 0400 root root - test-enrollment-password"
       ];
@@ -219,6 +219,24 @@ pkgs.testers.runNixOSTest {
         assert target.startswith("/nix/store/"), target
         agent.succeed("grep -q marker-keys /var/ossec/etc/client.keys")
         agent.succeed("grep -q marker-local /var/ossec/etc/local_internal_options.conf")
+
+    with subtest("setup refresh preserves the protected audit file and mutable state"):
+        agent.succeed(
+            "runuser -u wazuh -- sh -c"
+            " 'echo audit-marker > /var/ossec/etc/audit_rules_wazuh.rules'"
+        )
+        agent.fail("runuser -u wazuh -- rm /var/ossec/etc/audit_rules_wazuh.rules")
+        audit_stat = "stat -c '%i %U:%G %a' /var/ossec/etc/audit_rules_wazuh.rules"
+        before = agent.succeed(audit_stat).strip()
+        assert before.endswith(" root:wazuh 660"), before
+        agent.succeed(
+            "runuser -u wazuh -- install -m 0600 /dev/null /var/ossec/queue/setup-mode-probe"
+        )
+        agent.succeed("systemctl start setup-pre-wazuh.service")
+        assert agent.succeed(audit_stat).strip() == before
+        agent.succeed("grep -qx audit-marker /var/ossec/etc/audit_rules_wazuh.rules")
+        agent.succeed("test $(stat -c %a /var/ossec/queue/setup-mode-probe) = 600")
+        agent.succeed("runuser -u wazuh -- rm /var/ossec/queue/setup-mode-probe")
 
     with subtest("the state layout is root-owned"):
         agent.succeed("test -d /var/ossec/etc")

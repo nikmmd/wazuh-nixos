@@ -704,10 +704,10 @@ start daemons outside systemd, and removing them avoids a replaceable child
 `NoExecPaths` mount on the `bin` store link. `lib` stays executable for the
 response binaries' rpath.
 
-The layout unit runs as root, owns the fixed structure, migrates old copied
-trees to links, and preserves host state. Sticky mixed directories prevent
-the daemon UID from replacing root-owned links while still allowing
-`client.keys`, manager-pushed shared data and response mutexes to change.
+The layout unit publishes the fixed structure as root and initializes
+daemon-writable files as `wazuh`. Refreshes leave existing enrollment keys,
+databases and their permissions alone. Sticky mixed directories let the
+agent write its state without replacing root-owned entries.
 The response directory remains `noexec`; store-linked programs resolve onto
 the executable store mount, while a regular payload staged beside them does
 not execute.
