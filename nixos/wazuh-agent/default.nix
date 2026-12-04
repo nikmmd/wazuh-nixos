@@ -129,6 +129,12 @@ let
       ''
     ) stateDirs}
 
+    ${optionalString officialRelease ''
+      # Older installs can leave root-owned SQLite rollback journals behind.
+      # Repair only these inodes; leave the database and enrollment untouched.
+      ${pkgs.python3}/bin/python3 -I ${./migrate-journals.py} ${stateDir}
+    ''}
+
     # active-response/bin must remain a real sticky directory: three response
     # programs create mutex directories beside themselves. The programs are
     # root-owned store links, so the wazuh group can create locks but cannot

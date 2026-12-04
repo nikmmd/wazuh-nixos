@@ -59,5 +59,36 @@ pkgs.testers.runNixOSTest {
     agent.succeed("systemctl start wazuh-nix-inventory.service")
     agent.succeed("systemctl restart wazuh-modulesd.service")
     agent.wait_until_succeeds(openssl_rows() + " | grep -E '^[1-9][0-9]*$'", timeout=30)
+
+    # Simulate a legacy handoff after verifying the clean-start path above.
+    agent.wait_until_succeeds("test -s /var/ossec/queue/fim/db/fim.db")
+    agent.succeed("systemctl stop wazuh.target")
+    journals = [
+        "/var/ossec/queue/syscollector/db/local.db-journal",
+        "/var/ossec/queue/fim/db/fim.db-journal",
+    ]
+    originals = (
+        "/var/ossec/etc/client.keys "
+        "/var/ossec/queue/syscollector/db/local.db /var/ossec/queue/fim/db/fim.db"
+    )
+    for journal in journals:
+        agent.succeed(f"test -f {journal} || install -m 0640 /dev/null {journal}")
+        agent.succeed(f"chown root:wazuh {journal} && chmod 0640 {journal}")
+    originals += " " + " ".join(journals)
+    checksums = agent.succeed(f"sha256sum {originals}")
+    agent.succeed("systemctl start wazuh-layout.service")
+    for journal in journals:
+        agent.succeed(f"test \"$(stat -c %U:%G:%a {journal})\" = wazuh:wazuh:640")
+    assert agent.succeed(f"sha256sum {originals}") == checksums
+
+    # A link in the writable queue is not a journal inode.
+    agent.succeed(f"mv {journals[0]} {journals[0]}.saved")
+    agent.succeed("install -o root -g wazuh -m 0640 /dev/null /var/ossec/etc/not-a-journal")
+    agent.succeed(f"ln -s /var/ossec/etc/not-a-journal {journals[0]}")
+    agent.succeed("systemctl start wazuh-layout.service")
+    agent.succeed("test \"$(stat -c %U /var/ossec/etc/not-a-journal)\" = root")
+    agent.succeed(f"mv -fT {journals[0]}.saved {journals[0]}")
+    agent.succeed("systemctl start wazuh.target")
+    agent.wait_until_succeeds(openssl_rows() + " | grep -E '^[1-9][0-9]*$'", timeout=30)
   '';
 }
