@@ -146,7 +146,7 @@ nix build .#checks.x86_64-linux.<name>
 | `stack` | 4 | The agent, server, indexer and dashboard together. |
 
 The guide of each module describes its checks in more detail. CI runs every
-check except `integration`. See [Use the binary cache](#use-the-binary-cache).
+check except `integration`. See [CI builds and cache policy](#ci-builds-and-cache-policy).
 
 ### Run the full stack check
 
@@ -200,13 +200,22 @@ The agent and server builds fetch dependency tarballs from
 `packages.wazuh.com`, and the indexer and dashboard come from release packages
 on the same server. The build host must reach that server.
 
-## Use the binary cache
+## CI builds and cache policy
+
+This fork does not declare a project-specific binary cache, configure one in
+CI, or publish builds to one. No evidence has established official Wazuh
+ownership or endorsement of the inherited cache. Its substituter and signing
+key have been removed; do not restore that trust based on the cache name.
+Existing host-level trust settings are not changed by updating this flake.
+
+Removing cache trust does not resolve the other security findings or approve
+evaluation, builds, or deployment. A future cache requires a separate trust
+review; source pins alone do not authenticate substituted build outputs.
 
 GitHub Actions builds `wazuh-agent` for both systems, and the server stack
 (`wazuh-server`, `wazuh-indexer`, `wazuh-dashboard`, `filebeat-oss`) for
-`x86_64-linux`, on every push to `main` and to `integration/server-stack`,
-and pushes the results to Cachix. The workflow is
-`.github/workflows/build.yml`. Pushes, pull requests and manual dispatches
+`x86_64-linux`, on every push to `main` and to `integration/server-stack`.
+The workflow is `.github/workflows/build.yml`. Pushes, pull requests and manual dispatches
 all run the five non-VM checks and the 15 VM checks listed in
 `.github/vm-checks/*.txt` on `x86_64-linux`. This includes every manager-reference
 check, container enrollment, native server enrollment, indexing, dashboard,
@@ -226,36 +235,8 @@ Each VM group has a six-hour limit. The only excluded flake check is
 must run separately on a sufficiently provisioned KVM builder. Live external
 service validation still requires staging credentials and endpoints.
 
-To use the cache, add it to the host that builds the agent:
-
-```nix
-nix.settings = {
-  substituters = [ "https://wazuh.cachix.org" ];
-  trusted-public-keys = [ "wazuh.cachix.org-1:NflEnqc62gXNPSzRtdOmuzDyfGK7yrTc6C2znraX3B8=" ];
-};
-```
-
-The flake also declares the cache in `nixConfig`. A `nix build` of this flake
-offers to add the substituter and the key once, and `--accept-flake-config`
-accepts them without the prompt. The key is on the cache page at
-`https://app.cachix.org`.
-
-The cache holds the build that fetches the Wazuh source from GitHub. A flake
-input without `?submodules=1`, as in the first section, produces the same
-store path and gets a cache hit. A local checkout with the `modules/wazuh`
-submodule populated produces a different store path and builds from source.
-
-### Set up the workflow
-
-1. Create a cache at `https://app.cachix.org`.
-2. Create an auth token for the cache with write access.
-3. Add the token as the repository secret `CACHIX_AUTH_TOKEN`.
-4. If the cache is not named `wazuh`, add the repository
-   variable `CACHIX_CACHE` with its name.
-
-Pull requests build but do not push. The `aarch64-linux` job uses the
-`ubuntu-24.04-arm` runner, which GitHub provides at no cost to public
-repositories only.
+The `aarch64-linux` job uses the `ubuntu-24.04-arm` runner, which GitHub
+provides at no cost to public repositories only.
 
 ## Move to a new Wazuh version
 
