@@ -108,7 +108,6 @@ pkgs.testers.runNixOSTest {
       };
 
       systemd.tmpfiles.rules = [ passwordRule ];
-      environment.systemPackages = [ pkgs.sqlite pkgs.openssl pkgs.util-linux ];
     };
 
   testScript = ''
@@ -164,7 +163,7 @@ pkgs.testers.runNixOSTest {
         agent.succeed("grep -q '<address>server</address>' /var/ossec/etc/ossec.conf")
         agent.succeed("grep -q '<server_ca_path>${pki.ca}</server_ca_path>' /var/ossec/etc/ossec.conf")
         agent.succeed("grep -q -- '-v ${pki.ca}' /etc/systemd/system/wazuh-agent-auth.service")
-        agent.succeed("test $(stat -c %U:%G:%a /var/ossec/etc/authd.pass) = wazuh:wazuh:640")
+        agent.succeed("test $(stat -c %U:%G:%a /var/ossec/etc/authd.pass) = root:wazuh:640")
         agent.wait_for_open_port(1515, "server")
 
     with subtest("the agent enrolls against authd"):
@@ -261,9 +260,11 @@ pkgs.testers.runNixOSTest {
         # report a failure and still exit 0, so the evidence is on the
         # server: authd logs the refusal (os_auth/auth.c) and writes no key.
         mark = server.succeed("wc -l < /var/ossec/logs/ossec.log").strip()
-        pid = agent.succeed("systemctl show -p MainPID --value wazuh-agentd.service").strip()
+        agent_auth = agent.succeed(
+            "systemctl cat wazuh-agent-auth.service | grep -o '/nix/store/[^ ]*/bin/agent-auth' | head -n 1"
+        ).strip()
         agent.execute(
-            f"nsenter --target {pid} --mount -- /var/ossec/bin/agent-auth -m server -p 1515 -v ${pki.ca}"
+            f"cd /var/ossec && WAZUH_HOME=/var/ossec {agent_auth} -m server -p 1515 -v ${pki.ca}"
             " -A wrong-password-agent -P not-the-password"
         )
         server.wait_until_succeeds(
@@ -272,14 +273,6 @@ pkgs.testers.runNixOSTest {
         )
         server.fail("grep -q ' wrong-password-agent ' /var/ossec/etc/client.keys")
         server.succeed("grep -q ' example-agent ' /var/ossec/etc/client.keys")
-
-    with subtest("the enrolled official agent collects the active Nix inventory"):
-        agent.wait_until_succeeds(
-            "sqlite3 -readonly /var/ossec/queue/syscollector/db/local.db "
-            "\"select name from dbsync_packages where name='openssl' and source='nixpkgs'\" | grep -qx openssl",
-            timeout=120,
-        )
-        agent.succeed("test ! -e /var/lib/dpkg/status")
 
     with subtest("nothing died"):
         for machine in [server, agent]:

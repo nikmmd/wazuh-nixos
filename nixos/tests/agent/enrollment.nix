@@ -23,9 +23,10 @@ pkgs.testers.runNixOSTest {
   };
 
   nodes.agent =
-    { nodes, ... }:
+    { nodes, pkgs, ... }:
     {
       imports = [ wazuhModule ];
+      environment.systemPackages = [ pkgs.sqlite pkgs.openssl ];
 
       services.wazuh-agent = {
         enable = true;
@@ -215,9 +216,16 @@ pkgs.testers.runNixOSTest {
             )
             agent.fail(f"journalctl -u {daemon} | grep -q 'Bad system call'")
 
-        # The ps lookup patched in 5d7422a runs inside SCA's process rules.
-        # A syscall filter that broke popen would show up here first.
+        # A syscall filter that broke popen would interrupt SCA process rules.
         agent.fail("journalctl -u wazuh-modulesd | grep -q \"'ps' not found\"")
+
+    with subtest("the enrolled official agent collects the active Nix inventory"):
+        agent.wait_until_succeeds(
+            "sqlite3 -readonly /var/ossec/queue/syscollector/db/local.db "
+            "\"select name from dbsync_packages where name='openssl' and source='nixpkgs'\" | grep -qx openssl",
+            timeout=120,
+        )
+        agent.succeed("test ! -e /var/lib/dpkg/status")
 
     with subtest("an event written on the agent reaches the manager archive"):
         # logall_json archives every event that analysisd decodes, whether or

@@ -10,7 +10,7 @@
 }:
 stdenvNoCC.mkDerivation (finalAttrs: {
   pname = "wazuh-agent";
-  version = "4.14.10";
+  version = "4.14.11";
   inherit src;
 
   nativeBuildInputs = [ dpkg autoPatchelfHook ];

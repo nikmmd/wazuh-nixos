@@ -5,11 +5,11 @@
     nixpkgs.url = "github:nixos/nixpkgs?ref=nixos-unstable";
     flake-utils.url = "github:numtide/flake-utils";
     wazuh-agent-amd64 = {
-      url = "file+https://packages.wazuh.com/4.x/apt/pool/main/w/wazuh-agent/wazuh-agent_4.14.10-1_amd64.deb";
+      url = "file+https://packages.wazuh.com/4.x/apt/pool/main/w/wazuh-agent/wazuh-agent_4.14.11-1_amd64.deb";
       flake = false;
     };
     wazuh-agent-arm64 = {
-      url = "file+https://packages.wazuh.com/4.x/apt/pool/main/w/wazuh-agent/wazuh-agent_4.14.10-1_arm64.deb";
+      url = "file+https://packages.wazuh.com/4.x/apt/pool/main/w/wazuh-agent/wazuh-agent_4.14.11-1_arm64.deb";
       flake = false;
     };
   };
@@ -175,7 +175,8 @@
         # and an event written on the agent reaches the server's archive
         # and alert logs.
         checks.server-enrollment = import ./nixos/tests/server-enrollment {
-          inherit pkgs wazuhModule wazuhServerModule;
+          inherit pkgs wazuhServerModule;
+          wazuhModule = sourceAgentModule;
         };
         # Alert shipping: the server and an indexer in two VMs, the
         # keystore written, filebeat connected, and an alert from the
@@ -208,7 +209,8 @@
         # dashboard answers against the indexer and the server API. Needs
         # about 9 GB for the four VMs.
         checks.stack = import ./nixos/tests/stack {
-          inherit pkgs wazuhModule wazuhServerModule;
+          inherit pkgs wazuhServerModule;
+          wazuhModule = sourceAgentModule;
         };
         # The dashboard against services.wazuh-server instead of a fake API.
         checks.dashboard-server = import ./nixos/tests/dashboard/server.nix {

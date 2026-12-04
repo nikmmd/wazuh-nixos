@@ -60,25 +60,25 @@
     "wazuh-agent-amd64": {
       "flake": false,
       "locked": {
-        "narHash": "sha256-AgNH9gomX/mr9mouyeyI1A+JhmvC1dsEzt16j8rs/Ss=",
+        "narHash": "sha256-S++GU2qvtB1tOryZ01qvI+Kd1n5Sp0L8EnaHCL0eoWU=",
         "type": "file",
-        "url": "https://packages.wazuh.com/4.x/apt/pool/main/w/wazuh-agent/wazuh-agent_4.14.10-1_amd64.deb"
+        "url": "https://packages.wazuh.com/4.x/apt/pool/main/w/wazuh-agent/wazuh-agent_4.14.11-1_amd64.deb"
       },
       "original": {
         "type": "file",
-        "url": "https://packages.wazuh.com/4.x/apt/pool/main/w/wazuh-agent/wazuh-agent_4.14.10-1_amd64.deb"
+        "url": "https://packages.wazuh.com/4.x/apt/pool/main/w/wazuh-agent/wazuh-agent_4.14.11-1_amd64.deb"
       }
     },
     "wazuh-agent-arm64": {
       "flake": false,
       "locked": {
-        "narHash": "sha256-hsGPkLTyKtcKpkAJEcgLWKyubL6Y2b0QdLuarq+raak=",
+        "narHash": "sha256-0DCKfparZdyj0FcwemB1DijCj1h7ev1El0sFufKsPQ8=",
         "type": "file",
-        "url": "https://packages.wazuh.com/4.x/apt/pool/main/w/wazuh-agent/wazuh-agent_4.14.10-1_arm64.deb"
+        "url": "https://packages.wazuh.com/4.x/apt/pool/main/w/wazuh-agent/wazuh-agent_4.14.11-1_arm64.deb"
       },
       "original": {
         "type": "file",
-        "url": "https://packages.wazuh.com/4.x/apt/pool/main/w/wazuh-agent/wazuh-agent_4.14.10-1_arm64.deb"
+        "url": "https://packages.wazuh.com/4.x/apt/pool/main/w/wazuh-agent/wazuh-agent_4.14.11-1_arm64.deb"
       }
     }
   },

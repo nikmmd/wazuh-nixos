@@ -522,10 +522,9 @@ enrollment, because the agent keeps its key in `/var/ossec`.
 nix build .#checks.x86_64-linux.agent
 ```
 
-This VM tests active-generation inventory and legacy journal migration
-without enrolling. `checks.server-enrollment` exercises the official agent
-against a real manager. `checks.agent-source` covers the downstream source
-patches separately.
+This VM tests the official agent's configuration, active-generation
+inventory and legacy journal migration without enrolling.
+`checks.agent-source` covers the downstream source patches separately.
 
 ## Run the enrollment test
 
@@ -544,11 +543,10 @@ multi-gigabyte image, and the manager then initializes its databases before it
 opens port 1515. The test starts the manager first and boots the agent only
 after those ports are open, so the console stays quiet during the wait.
 
-The manager image is not pinned in this repository, because a manifest digest
-and a hash cannot be guessed. Write the pin first:
+The manager image is pinned for `x86_64-linux`. Regenerate it when upgrading:
 
 ```bash
-./nixos/tests/common/prefetch-manager-image.sh 4.14.7
+./nixos/tests/common/prefetch-manager-image.sh 4.14.11
 git add nixos/tests/common/wazuh-manager-image.amd64.json
 ```
 
@@ -563,10 +561,10 @@ git tracks, so an uncommitted pin is invisible to Nix.
 One run produces one architecture. Pass a second argument to pin the other:
 
 ```bash
-./nixos/tests/common/prefetch-manager-image.sh 4.14.7 arm64
+./nixos/tests/common/prefetch-manager-image.sh 4.14.11 arm64
 ```
 
-Keep the manager version in step with `version` in `pkgs/common/default.nix`.
+Keep the manager version in step with `version` in `pkgs/wazuh-agent/release.nix`.
 Wazuh supports an agent older than its manager. It does not support an agent
 newer than its manager.
 

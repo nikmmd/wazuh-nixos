@@ -8,17 +8,15 @@
 # prefetch-manager-image.sh and committed. Nothing in this file is edited by
 # hand.
 #
-# Keep `version` in step with `version` in pkgs/common/default.nix. Wazuh supports
-# an agent older than its manager. It does not support an agent newer than its
-# manager, so a stale pin fails in a way that looks like a module bug. The
-# check below compares the two rather than trust them to match.
+# Keep `version` in step with the official agent in pkgs/wazuh-agent/release.nix.
+# An agent newer than its manager is not supported.
 {
   dockerTools,
   lib,
   go,
 }:
 let
-  version = "4.14.10";
+  version = "4.14.11";
   imageName = "wazuh/wazuh-manager";
 
   # dockerTools.pullImage defaults its `arch` to go.GOARCH, so the pin must be

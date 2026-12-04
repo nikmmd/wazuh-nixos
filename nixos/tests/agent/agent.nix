@@ -277,7 +277,7 @@ pkgs.testers.runNixOSTest {
         agent.succeed("test $(stat -c %a /run/secrets/wazuh-authd-pass) = 400")
         agent.fail("runuser -u wazuh -- cat /run/secrets/wazuh-authd-pass")
         agent.succeed("grep -qx test-enrollment-password /var/ossec/etc/authd.pass")
-        agent.succeed("test $(stat -c %U:%G /var/ossec/etc/authd.pass) = wazuh:wazuh")
+        agent.succeed("test $(stat -c %U:%G /var/ossec/etc/authd.pass) = root:wazuh")
         agent.succeed("test $(stat -c %a /var/ossec/etc/authd.pass) = 640")
 
     with subtest("no daemon is reachable through a setuid wrapper"):
