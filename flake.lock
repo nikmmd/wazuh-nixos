@@ -37,7 +37,9 @@
     "root": {
       "inputs": {
         "flake-utils": "flake-utils",
-        "nixpkgs": "nixpkgs"
+        "nixpkgs": "nixpkgs",
+        "wazuh-agent-amd64": "wazuh-agent-amd64",
+        "wazuh-agent-arm64": "wazuh-agent-arm64"
       }
     },
     "systems": {
@@ -53,6 +55,30 @@
         "owner": "nix-systems",
         "repo": "default",
         "type": "github"
+      }
+    },
+    "wazuh-agent-amd64": {
+      "flake": false,
+      "locked": {
+        "narHash": "sha256-AgNH9gomX/mr9mouyeyI1A+JhmvC1dsEzt16j8rs/Ss=",
+        "type": "file",
+        "url": "https://packages.wazuh.com/4.x/apt/pool/main/w/wazuh-agent/wazuh-agent_4.14.10-1_amd64.deb"
+      },
+      "original": {
+        "type": "file",
+        "url": "https://packages.wazuh.com/4.x/apt/pool/main/w/wazuh-agent/wazuh-agent_4.14.10-1_amd64.deb"
+      }
+    },
+    "wazuh-agent-arm64": {
+      "flake": false,
+      "locked": {
+        "narHash": "sha256-hsGPkLTyKtcKpkAJEcgLWKyubL6Y2b0QdLuarq+raak=",
+        "type": "file",
+        "url": "https://packages.wazuh.com/4.x/apt/pool/main/w/wazuh-agent/wazuh-agent_4.14.10-1_arm64.deb"
+      },
+      "original": {
+        "type": "file",
+        "url": "https://packages.wazuh.com/4.x/apt/pool/main/w/wazuh-agent/wazuh-agent_4.14.10-1_arm64.deb"
       }
     }
   },

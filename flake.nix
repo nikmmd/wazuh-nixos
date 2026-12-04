@@ -4,12 +4,22 @@
   inputs = {
     nixpkgs.url = "github:nixos/nixpkgs?ref=nixos-unstable";
     flake-utils.url = "github:numtide/flake-utils";
+    wazuh-agent-amd64 = {
+      url = "file+https://packages.wazuh.com/4.x/apt/pool/main/w/wazuh-agent/wazuh-agent_4.14.10-1_amd64.deb";
+      flake = false;
+    };
+    wazuh-agent-arm64 = {
+      url = "file+https://packages.wazuh.com/4.x/apt/pool/main/w/wazuh-agent/wazuh-agent_4.14.10-1_arm64.deb";
+      flake = false;
+    };
   };
 
   outputs =
     {
       nixpkgs,
       flake-utils,
+      wazuh-agent-amd64,
+      wazuh-agent-arm64,
       ...
     }:
     let
@@ -79,6 +89,12 @@
         formatter = pkgs.nixfmt;
         packages.wazuh-agent = pkgs.callPackage ./pkgs/wazuh-agent.nix { };
         packages.default = pkgs.callPackage ./pkgs/wazuh-agent.nix { };
+        packages.wazuh-agent-release = pkgs.callPackage ./pkgs/wazuh-agent/release.nix {
+          src = {
+            x86_64-linux = wazuh-agent-amd64;
+            aarch64-linux = wazuh-agent-arm64;
+          }.${system};
+        };
 
         # A bootable QEMU image with the agent enabled:
         #   nix build .#vm && ./result/bin/run-wazuh-agent-vm
